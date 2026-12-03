@@ -21,7 +21,8 @@ describe("release-check.mjs (against this repository)", () => {
     const r = run([`v${version}`, "--github-output"], { GITHUB_OUTPUT: out });
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
-    expect(readFileSync(out, "utf8")).toBe(`version=${version}\nprerelease=false\n`);
+    // The repository may sit on a pre-release version (e.g. 0.1.1-rc.1) between releases.
+    expect(readFileSync(out, "utf8")).toBe(`version=${version}\nprerelease=${version.includes("-")}\n`);
   });
 
   it("fails and names the files when the tag does not match", () => {
