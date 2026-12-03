@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ApiProvider } from "../api/context";
 import { createMockApi } from "../api/mockApi";
 import { KidockError } from "../api/types";
+import { COPY_MESSAGE_MS } from "../markdown/codeCopy";
 import { renderWithApi } from "../test/utils";
 import { Viewer } from "./Viewer";
 
@@ -237,6 +238,87 @@ describe("Viewer", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Copy code" }));
       expect(await screen.findByRole("status")).toHaveTextContent("Copied");
       expect(mock.copiedTexts).toEqual(["ls -la"]);
+    });
+  });
+  describe("copy Markdown (#27)", () => {
+    const SOURCE = "---\r\ntitle: Report\r\n---\r\n# Report\r\n\r\n<b>raw</b>\r\n\r\n```mermaid\r\ngraph TD; A-->B\r\n```\r\n";
+    const mdApi = () =>
+      createMockApi({ projects: [{ name: "reports", path: "/mock/reports", files: { "r.md": SOURCE, "b.md": "# Second" } }] });
+    const copyButton = () => screen.findByRole("button", { name: "Copy Markdown" });
+    const toast = () => document.querySelector<HTMLElement>(".viewer-toast");
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("has no button on the placeholder or the error view", async () => {
+      const mock = mdApi();
+      const { rerender } = renderWithApi(<Viewer file={null} placeholder="Select a file." />, mock);
+      expect(screen.queryByRole("button", { name: "Copy Markdown" })).toBeNull();
+      rerender(<Viewer file={open("missing.md")} placeholder="" />);
+      await screen.findByRole("alert");
+      expect(screen.queryByRole("button", { name: "Copy Markdown" })).toBeNull();
+    });
+
+    it("copies the exact source and shows 'Markdown copied'", async () => {
+      const mock = mdApi();
+      renderWithApi(<Viewer file={open("r.md")} placeholder="" />, mock);
+      fireEvent.click(await copyButton());
+      expect(await screen.findByText("Markdown copied")).toBeInTheDocument();
+      expect(mock.copiedTexts).toEqual([SOURCE]);
+      expect(toast()).toHaveAttribute("role", "status");
+      expect(toast()).toHaveClass("visible");
+      expect(toast()).not.toHaveClass("error");
+    });
+
+    it("shows 'Copy failed' when the clipboard is unavailable", async () => {
+      const mock = mdApi();
+      mock.failCopy = true;
+      renderWithApi(<Viewer file={open("r.md")} placeholder="" />, mock);
+      fireEvent.click(await copyButton());
+      expect(await screen.findByText("Copy failed")).toBeInTheDocument();
+      expect(toast()).toHaveClass("error");
+    });
+
+    it("hides the message after a while, and a second click restarts the timer", async () => {
+      renderWithApi(<Viewer file={open("r.md")} placeholder="" />, mdApi());
+      const button = await copyButton();
+      vi.useFakeTimers();
+      const click = async () => {
+        fireEvent.click(button);
+        await act(() => vi.advanceTimersByTimeAsync(1)); // let the mock copy resolve
+      };
+      await click();
+      expect(toast()).toHaveClass("visible");
+      await act(() => vi.advanceTimersByTimeAsync(COPY_MESSAGE_MS - 100));
+      await click();
+      await act(() => vi.advanceTimersByTimeAsync(COPY_MESSAGE_MS - 100));
+      expect(toast()).toHaveClass("visible");
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(toast()).not.toHaveClass("visible");
+    });
+
+    it("copies the new content after the file re-renders", async () => {
+      const mock = mdApi();
+      const file = open("r.md");
+      const { rerender } = renderWithApi(<Viewer file={file} version={0} placeholder="" />, mock);
+      await copyButton();
+      mock.emitChanges([{ projectId: 1, relPath: "r.md", kind: "updated", content: "# Updated\n" }]);
+      rerender(<Viewer file={file} version={1} placeholder="" />);
+      await screen.findByRole("heading", { name: "Updated" });
+      fireEvent.click(await copyButton());
+      await screen.findByText("Markdown copied");
+      expect(mock.copiedTexts).toEqual(["# Updated\n"]);
+    });
+
+    it("drops the message when another file opens", async () => {
+      const mock = mdApi();
+      const { rerender } = renderWithApi(<Viewer file={open("r.md")} placeholder="" />, mock);
+      fireEvent.click(await copyButton());
+      await screen.findByText("Markdown copied");
+      rerender(<Viewer file={open("b.md")} placeholder="" />);
+      await screen.findByRole("heading", { name: "Second" });
+      expect(toast()?.classList.contains("visible") ?? false).toBe(false);
     });
   });
 });

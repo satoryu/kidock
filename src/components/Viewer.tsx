@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useApi } from "../api/context";
-import { addCopyButtons, copyFromButton } from "../markdown/codeCopy";
+import { COPY_MESSAGE_MS, addCopyButtons, copyFromButton } from "../markdown/codeCopy";
 import { renderDiagrams } from "../markdown/mermaid";
 import { slugify } from "../markdown/paths";
 import { HEADING_ID_PREFIX, renderMarkdown } from "../markdown/render";
@@ -25,8 +25,8 @@ type ViewerProps = {
 
 type ViewState =
   | { status: "idle" }
-  | { status: "loading"; html?: string }
-  | { status: "ok"; html: string }
+  | { status: "loading"; html?: string; source?: string }
+  | { status: "ok"; html: string; source: string }
   | { status: "error"; error: unknown };
 
 export function Viewer({ file, version = 0, placeholder, onOpenLink }: ViewerProps) {
@@ -36,6 +36,9 @@ export function Viewer({ file, version = 0, placeholder, onOpenLink }: ViewerPro
   /** Scroll offset to apply once the next document is in the DOM. */
   const restoreTo = useRef<number | null>(null);
   const shownKey = useRef<string | null>(null);
+  /** The "Markdown copied" message (#27); `null` until the first copy. */
+  const [toast, setToast] = useState<{ ok: boolean; top: number; visible: boolean; seq: number } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const projectId = file?.projectId;
   const relPath = file?.relPath;
@@ -55,30 +58,35 @@ export function Viewer({ file, version = 0, placeholder, onOpenLink }: ViewerPro
     const key = `${projectId}\n${relPath}`;
     let cancelled = false; // set when a newer load starts: stale results are dropped
     // Keep showing the previous document while the next one loads (no flash).
-    setView((prev) => ({ status: "loading", html: "html" in prev ? prev.html : undefined }));
+    setView((prev) =>
+      "html" in prev ? { status: "loading", html: prev.html, source: prev.source } : { status: "loading" },
+    );
     api
       .readMarkdown(projectId, relPath)
-      .then((text) =>
-        renderMarkdown(text, {
+      .then(async (source) => {
+        const html = await renderMarkdown(source, {
           projectId,
           relPath,
           assetUrl: (p, r) => api.assetUrl(p, r),
-        }),
-      )
+        });
+        return { html, source };
+      })
       .then(
-        (html) => {
+        ({ html, source }) => {
           if (cancelled) return;
           // Same file reloaded: keep the reading position. Another file: start at
           // the top, or at the requested anchor.
           const reload = shownKey.current === key;
           restoreTo.current = reload ? (scroller()?.scrollTop ?? 0) : 0;
           pendingAnchor.current = reload ? null : (anchor ?? null);
+          if (!reload) hideToast();
           shownKey.current = key;
-          setView({ status: "ok", html });
+          setView({ status: "ok", html, source });
         },
         (error: unknown) => {
           if (cancelled) return;
           shownKey.current = null;
+          hideToast();
           setView({ status: "error", error });
         },
       );
@@ -87,6 +95,28 @@ export function Viewer({ file, version = 0, placeholder, onOpenLink }: ViewerPro
     };
     // `anchor` is read only when a new file opens; it must not trigger a reload.
   }, [api, projectId, relPath, version]);
+
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+
+  function hideToast() {
+    clearTimeout(toastTimer.current);
+    setToast((t) => (t && t.visible ? { ...t, visible: false } : t));
+  }
+
+  /** Copies the shown document's Markdown source (#27). */
+  async function copyMarkdown(source: string) {
+    let ok = true;
+    try {
+      await api.copyText(source);
+    } catch {
+      ok = false;
+    }
+    // Centered in the visible part of the scrolling pane.
+    const top = (scroller()?.clientHeight ?? 0) / 2;
+    setToast((t) => ({ ok, top, visible: true, seq: (t?.seq ?? 0) + 1 }));
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(hideToast, COPY_MESSAGE_MS);
+  }
 
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -180,17 +210,68 @@ export function Viewer({ file, version = 0, placeholder, onOpenLink }: ViewerPro
       );
     }
     const html = "html" in view ? view.html : undefined;
-    if (html === undefined) return <div className="viewer-message">Loading…</div>;
+    const source = "source" in view ? view.source : undefined;
+    if (html === undefined || source === undefined) return <div className="viewer-message">Loading…</div>;
 
     return (
-      <article
-        className="markdown-body"
-        onClick={onClick}
-        // Safe: `html` comes only from renderMarkdown, which sanitizes with DOMPurify.
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
+      <>
+        <div className="viewer-overlay">
+          <button
+            type="button"
+            className="viewer-copy"
+            aria-label="Copy Markdown"
+            title="Copy Markdown"
+            onClick={() => void copyMarkdown(source)}
+          >
+            <CopyIcon />
+          </button>
+          {toast && (
+            <div
+              key={toast.seq}
+              role="status"
+              className={`viewer-toast${toast.visible ? " visible" : ""}${toast.ok ? "" : " error"}`}
+              style={{ top: toast.top }}
+            >
+              {toast.ok ? <CheckIcon /> : <CrossIcon />}
+              <span>{toast.ok ? "Markdown copied" : "Copy failed"}</span>
+            </div>
+          )}
+        </div>
+        <article
+          className="markdown-body"
+          onClick={onClick}
+          // Safe: `html` comes only from renderMarkdown, which sanitizes with DOMPurify.
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      </>
     );
   }
+}
+
+/** Two overlapping rounded squares, like the code-block button (codeCopy.ts). */
+function CopyIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+      <path d="M2.5 10.5v-7a1 1 0 0 1 1-1h7" />
+      <rect x="5.5" y="5.5" width="9" height="9" rx="1.5" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+function CrossIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
+      <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+    </svg>
+  );
 }
 
 function EmptyState({ children }: { children: string }) {
