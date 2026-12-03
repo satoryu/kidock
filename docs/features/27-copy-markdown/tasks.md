@@ -1,0 +1,21 @@
+# Issue #27 — Tasks
+
+- [ ] 1.1 Viewer tests first (Vitest + Testing Library, `mockApi`):
+  - the button exists only while a document is shown (AC5);
+  - a click copies the exact source, CRLF and front matter included (AC2);
+  - the toast shows "Markdown copied", then hides after `COPY_MESSAGE_MS`, and a second click restarts the timer;
+  - a failure shows "Copy failed" (AC3);
+  - after a reload, the new content is copied (AC4).
+- [ ] 1.2 Implement it in `Viewer.tsx`: `source` in the view state, the overlay, the button, and the toast.
+- [ ] 1.3 Styles in `src/styles.css`:
+  - sticky overlay, button, toast animation;
+  - dark theme;
+  - `prefers-reduced-motion`.
+- [ ] 2.1 Browser check (`npm run dev:mock`):
+  - button position at the top and after scrolling;
+  - the toast is centered in the visible pane;
+  - light and dark themes;
+  - the button does not cover a code block's copy button or the first heading in a narrow pane;
+  - add a sample with CRLF and front matter if needed.
+- [ ] 2.2 Real app (`npm run tauri dev`): copy, then read the clipboard with `pbpaste` and compare it with the file (macOS). Windows is covered by CI plus an owner check.
+- [ ] 3.1 `CLAUDE.md` (if a pitfall surfaces), PR with Test Plan, self-review, merge through the CI gate, record on #27.
