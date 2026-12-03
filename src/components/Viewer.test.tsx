@@ -7,6 +7,11 @@ import { COPY_MESSAGE_MS } from "../markdown/codeCopy";
 import { renderWithApi } from "../test/utils";
 import { Viewer } from "./Viewer";
 
+// Diagram rendering is covered by src/markdown/mermaid.test.ts. Loading the
+// real Mermaid bundle here only slows the first test that has a diagram (it
+// timed out on the Windows runner), so the Viewer tests use a no-op.
+vi.mock("../markdown/mermaid", () => ({ renderDiagrams: vi.fn(async () => {}) }));
+
 const files = {
   "a.md": "# Hello\n\n[link](https://example.com)\n\n<script>window.__pwned = true</script>",
   "b.md": "# Second",
