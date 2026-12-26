@@ -5,7 +5,7 @@ Complete in order, with TDD. Each numbered task ends with its tests green and a 
 ## 1. Backend
 
 - [x] 1.1 Store: migration v5, `last_read`, `set_last_read`. Tests: round trip, upsert, cascade on project removal, upgrade from v4.
-- [ ] 1.2 `record_changes` deletes the stored text on `Deleted`. Tests: deleted, updated keeps it.
+- [x] 1.2 `record_changes` deletes the stored text on `Deleted`. Tests: deleted, updated keeps it.
 - [ ] 1.3 Commands `last_read` and `set_last_read` with the 2 MiB limit. Tests in `commands` and `tests/ipc.rs`.
 
 ## 2. Frontend

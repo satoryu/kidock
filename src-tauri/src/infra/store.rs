@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::domain::inbox::{self, InboxOp, ItemKind, ItemState};
-use crate::domain::{DomainError, FileState, ProjectChange, ProjectId};
+use crate::domain::{ChangeKind, DomainError, FileState, ProjectChange, ProjectId};
 
 /// Schema migrations, applied in order. Index `i` upgrades version `i` → `i + 1`.
 const MIGRATIONS: &[&str] = &[
@@ -276,7 +276,8 @@ impl Store {
 }
 
 impl Store {
-    /// Applies a batch of detected changes to the Inbox in one transaction.
+    /// Applies a batch of detected changes to the Inbox in one transaction, and
+    /// drops the last-read text of deleted files.
     pub fn record_changes(
         &mut self,
         changes: &[ProjectChange],
@@ -301,8 +302,14 @@ impl Store {
             let mut remove = tx
                 .prepare_cached("DELETE FROM inbox_items WHERE project_id = ?1 AND rel_path = ?2")
                 .map_err(storage)?;
+            let mut forget = tx
+                .prepare_cached("DELETE FROM last_read WHERE project_id = ?1 AND rel_path = ?2")
+                .map_err(storage)?;
             for c in changes {
                 let rel = c.rel.to_wire();
+                if c.kind == ChangeKind::Deleted {
+                    forget.execute(params![c.project.0, rel]).map_err(storage)?;
+                }
                 let existing = get
                     .query_row(params![c.project.0, rel], |r| {
                         Ok((
@@ -748,6 +755,31 @@ mod tests {
         store.set_last_read(p, "a.md", "text").unwrap();
         store.delete_project(p).unwrap();
         assert_eq!(store.last_read(p, "a.md").unwrap(), None);
+    }
+
+    #[test]
+    fn a_deletion_drops_the_last_read_text_and_an_update_keeps_it() {
+        use crate::domain::ChangeKind::*;
+        let mut store = Store::open_in_memory().unwrap();
+        let p = store.insert_project("A", "/p/a").unwrap();
+        for rel in ["gone.md", "edited.md"] {
+            store.set_last_read(p, rel, "v1").unwrap();
+        }
+        // Neither file has an Inbox item, as after a first open.
+        store
+            .record_changes(
+                &[
+                    change(p, "gone.md", Deleted),
+                    change(p, "edited.md", Updated),
+                ],
+                1,
+            )
+            .unwrap();
+        assert_eq!(store.last_read(p, "gone.md").unwrap(), None);
+        assert_eq!(
+            store.last_read(p, "edited.md").unwrap().as_deref(),
+            Some("v1")
+        );
     }
 
     #[test]
