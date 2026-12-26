@@ -13,6 +13,7 @@ A **read-only desktop viewer** for Markdown deliverables that AI agents (Claude 
   - Unread counts are aggregated per folder and shown as badges.
   - Opening a file marks it read. "Mark all as read" is supported.
   - Read/unread state persists across app restarts.
+- Mark the blocks that changed since the owner last read the open file. Only "Mark as seen" advances the last-read version.
 - Render Markdown (GFM) with syntax-highlighted code blocks.
 - Render **Mermaid** diagrams.
 - Support **images embedded via relative paths**, resolved against the `.md` file's directory. Relative links between `.md` files open inside the app.
@@ -45,6 +46,7 @@ Decided in [`docs/features/1-scaffold-folder-tree-render/design.md`](docs/featur
 - **Tauri 2.12.x** + Rust (edition 2024, MSRV 1.90). Tauri 3 is alpha; do not use it.
 - Frontend: **React 19 + TypeScript 7 + Vite 8**, npm. Node `^20.19.0 || >=22.12.0`.
 - Markdown: **markdown-it** (GFM; task lists via our own `src/markdown/taskLists.ts`) → **Shiki 4** (core build, JavaScript regex engine, curated languages) → **DOMPurify** (`src/markdown/sanitize.ts`).
+- Block diff: `diff` 9 (introduced in #30; `src/markdown/changes.ts`).
 - Mermaid: `mermaid` 12 (introduced in #10; lazy-loaded, see `src/markdown/mermaid.ts`).
 - File access: Kidock's own Rust commands (no `tauri-plugin-fs`). Folder picker: `tauri-plugin-dialog`.
 - File watching: `notify` + `notify-debouncer-full` (introduced in #3).
@@ -107,6 +109,7 @@ This means you must write todos to complete the task first, then write a test th
 - **Frontend** (`src/`): all backend access goes through the `KidockApi` interface (`src/api/`), provided via React context (`ApiProvider` / `useApi`). `tauriApi` is the real implementation; `mockApi` is used in tests and in browser dev. Components never import `@tauri-apps/api` directly.
 - **Path rule**: the frontend sends an absolute path only when registering a project (`add_project`, from the folder dialog). Every other request uses `(projectId, rel)`, where `rel` is a `/`-separated path relative to the project folder, validated by `RelPath` and checked again after canonicalization.
 - **Change detection** (#6): `infra::watcher` (one `notify-debouncer-full` watcher per project) only *nominates* paths. `infra::detector` (a single worker thread) re-checks each one with `infra::scan` and decides with `domain::change::decide` from the stored `(size, mtime, hash)`. Event kinds are never trusted. Detected changes go to a `ChangeSink`: `AppSink` records them in the Inbox (`inbox_items`, rules in `domain::inbox`) and *then* emits `kidock://changes`, so the UI's refetch sees the new items. It also forwards each batch to `infra::notifier`, which coalesces a 2 s burst into one OS notification (`domain::notice`). Notifications are skipped while the main window is focused or when the toggle is off. A click emits `kidock://open`. New projects get a silent `Baseline`; at startup, baselined projects get a `Rescan`, which reports changes made while Kidock was closed.
+- **Changes since the last read** (#30): Rust only stores the text of each file as last read (`last_read` table, at most 2 MiB per file, dropped with a `Deleted` change or the project). The Viewer renders that text, compares blocks with `src/markdown/changes.ts`, and marks the live article. Compare and mark before `addCopyButtons` and `renderDiagrams`, which replace elements, and on a fresh article (it is keyed per load). Never insert the last-read HTML into the page. Only the first open and "Mark as seen" call `setLastRead`; do not advance the version anywhere else, or changes that the owner has not checked disappear.
 - **Exclusions** (#12): glob patterns per path component (`domain::filter`, defaults in `DEFAULT_PATTERNS`), edited in the UI and stored in `settings` (`exclusions.patterns`). `AppState::rules()` returns a snapshot, so take one per operation and never hold the lock during I/O. Changing the patterns silently re-baselines every project.
 - **Persistence**: SQLite (`rusqlite`, bundled) at `<app data dir>/kidock.db`, e.g. `~/Library/Application Support/io.github.satoryu.kidock/` on macOS and `%APPDATA%\io.github.satoryu.kidock\` on Windows. `infra::store` owns the schema. Add a new entry to `MIGRATIONS` for every schema change; never edit a released migration. `AppState` caches projects; writers take the `projects` lock before the store lock.
 

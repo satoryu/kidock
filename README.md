@@ -14,10 +14,15 @@ AI agents such as Claude Code often write their results as Markdown files into l
 - New or updated Markdown files are flagged as unread, with per-folder unread badges and OS notifications.
 - Rendering supports GitHub Flavored Markdown, syntax-highlighted code, Mermaid diagrams, and images/links via relative paths.
 - The open file re-renders automatically when an agent updates it.
+- Blocks that changed since you last read a file are marked in the margin. Step through them, then choose **Mark as seen** to start from the version on screen.
 
 The name comes from the Japanese 既読 (*kidoku*, "already read") + *dock*.
 
 Kidock targets Windows and macOS. It does not edit files.
+
+### Stored copies
+
+To show what changed, Kidock keeps a plain-text copy of each file that you open (up to 2 MiB per file). The copies are in its database, `kidock.db`, in your user's app data folder, and they are not sent anywhere. Kidock deletes a copy when it detects that the file was deleted, or when you remove the project.
 
 ## Install
 
