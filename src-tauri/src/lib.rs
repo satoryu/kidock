@@ -29,6 +29,8 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         commands::remove_project,
         commands::list_dir,
         commands::read_markdown,
+        commands::last_read,
+        commands::set_last_read,
         commands::list_inbox,
         commands::inbox_counts,
         commands::mark_read,
