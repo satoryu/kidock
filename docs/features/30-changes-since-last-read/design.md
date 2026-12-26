@@ -101,7 +101,7 @@ The last-read HTML is parsed with `DOMParser` into a separate document, which ru
 
 ### Order of work on the live article
 
-`compare` must run before `addCopyButtons` and `renderDiagrams`, because both replace elements. A changed `pre` is wrapped in `div.change-block` and the wrapper carries the mark. The mark then survives when a diagram replaces its `pre`. An `hr` or an image is wrapped too, because it cannot show a mark itself. A table row shows its mark on the first cell.
+`compare` must run before `addCopyButtons` and `renderDiagrams`, because both replace elements. A changed `pre` is wrapped in `div.change-block` and the wrapper carries the mark. The mark then survives when a diagram replaces its `pre`. An `hr` or an image is wrapped too, because it cannot show a mark itself. A table row shows its mark on the first cell. A removal at the top or bottom edge of a table is shown on a wrapper around the table, which clips its own content.
 
 `mark` returns one scroll target per change. The bar uses these references: a changed `pre` may be gone by the time the owner clicks "Next", and a selector could match a class that the document brought along.
 

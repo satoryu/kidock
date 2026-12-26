@@ -196,6 +196,18 @@ describe("mark", () => {
     expect(middle.article.querySelector(".change-mark")).toBeNull();
   });
 
+  it("shows a removal at the edge of a table outside it, because a table clips", async () => {
+    const table = "| h |\n|---|\n| r |";
+    for (const [before, side] of [[`x\n\n${table}`, "before"], [`${table}\n\nx`, "after"]]) {
+      const { article, targets } = await marked(before, table);
+      const host = article.querySelector(`.change-removed-${side}`);
+      expect(host).toBe(targets[0].el);
+      expect(host?.querySelector(":scope > table")).not.toBeNull();
+    }
+    const inside = await marked("| h |\n|---|\n| x |\n| r |", table);
+    expect(inside.targets[0].el.tagName).toBe("TD");
+  });
+
   it("keeps the mark and the target when a code block or a diagram is replaced", async () => {
     const doc = (n: number) => `\`\`\`js\nf(${n})\n\`\`\`\n\ntext\n\n\`\`\`mermaid\ngraph TD; A-->B${n}\n\`\`\``;
     const { article, targets } = await marked(doc(1), doc(2));

@@ -180,7 +180,7 @@ export function mark(changes: Change[]): Target[] {
   };
   return changes.map((change) => {
     if (change.kind === "removed") {
-      const el = host(change.near);
+      const el = host(tableAtEdge(change) ?? change.near);
       el.classList.add(REMOVED[change.side]);
       return { el, align: change.side === "after" ? "end" : "start" };
     }
@@ -197,12 +197,19 @@ export function clearMarks(root: Element): void {
   }
 }
 
+/** The table, when blocks were removed next to it. It clips a marker on its own edge. */
+function tableAtEdge({ near, side }: Extract<Change, { kind: "removed" }>): Element | null {
+  const table = near.tagName === "TR" ? near.closest("table") : null;
+  const rows = [...(table?.querySelectorAll("tr") ?? [])];
+  return near === (side === "before" ? rows[0] : rows.at(-1)) ? table : null;
+}
+
 /** The element that can show the mark for `el`. */
 function hostFor(el: Element): Element {
   // A row cannot hold a mark in every WebView; its first cell can.
   if (el.tagName === "TR") return el.firstElementChild ?? el;
   // These clip or cannot have generated content, or are replaced later (codeCopy.ts, mermaid.ts).
-  const wrapper = { PRE: "div", HR: "div", IMG: "span" }[el.tagName];
+  const wrapper = { PRE: "div", HR: "div", TABLE: "div", IMG: "span" }[el.tagName];
   if (!wrapper) return el;
   const block = document.createElement(wrapper);
   block.className = "change-block";
