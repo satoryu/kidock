@@ -81,6 +81,13 @@ export interface KidockApi {
   removeProject(projectId: number): Promise<void>;
   listDir(projectId: number, relPath: string): Promise<TreeEntry[]>;
   readMarkdown(projectId: number, relPath: string): Promise<string>;
+  /** The file's text as the owner last read it; `null` before its first open. */
+  lastRead(projectId: number, relPath: string): Promise<string | null>;
+  /**
+   * Makes `content` the last-read version. Resolves `false` when it is over
+   * 2 MiB: nothing is stored then, and any older version is dropped.
+   */
+  setLastRead(projectId: number, relPath: string, content: string): Promise<boolean>;
   /** Newest Inbox items first (up to 500). */
   listInbox(): Promise<InboxItem[]>;
   inboxCounts(): Promise<InboxCounts>;
