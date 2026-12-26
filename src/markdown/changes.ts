@@ -148,3 +148,54 @@ function wrapLooseText(parent: Element) {
     span.append(node);
   }
 }
+
+/** Where to scroll for one change. */
+export type Target = { el: Element; align: "start" | "end" };
+
+const MARK = "change-mark";
+const REMOVED = { before: "change-removed-before", after: "change-removed-after" } as const;
+
+/**
+ * Marks the changes in the page. Returns one target per change, in order; the
+ * targets stay in the page when a diagram or a copy button replaces a block.
+ */
+export function mark(changes: Change[]): Target[] {
+  // A block can be next to two removals; it gets one wrapper.
+  const hosts = new Map<Element, Element>();
+  const host = (el: Element) => {
+    const known = hosts.get(el) ?? hostFor(el);
+    hosts.set(el, known);
+    return known;
+  };
+  return changes.map((change) => {
+    if (change.kind === "removed") {
+      const el = host(change.near);
+      el.classList.add(REMOVED[change.side]);
+      return { el, align: change.side === "after" ? "end" : "start" };
+    }
+    const els = change.els.map(host);
+    for (const el of els) el.classList.add(MARK);
+    return { el: els[0], align: "start" };
+  });
+}
+
+export function clearMarks(root: Element): void {
+  const classes = [MARK, REMOVED.before, REMOVED.after];
+  for (const el of [root, ...root.querySelectorAll(classes.map((c) => `.${c}`).join())]) {
+    el.classList.remove(...classes);
+  }
+}
+
+/** The element that can show the mark for `el`. */
+function hostFor(el: Element): Element {
+  // A row cannot hold a mark in every WebView; its first cell can.
+  if (el.tagName === "TR") return el.firstElementChild ?? el;
+  // These clip or cannot have generated content, or are replaced later (codeCopy.ts, mermaid.ts).
+  const wrapper = { PRE: "div", HR: "div", IMG: "span" }[el.tagName];
+  if (!wrapper) return el;
+  const block = document.createElement(wrapper);
+  block.className = "change-block";
+  el.replaceWith(block);
+  block.append(el);
+  return block;
+}

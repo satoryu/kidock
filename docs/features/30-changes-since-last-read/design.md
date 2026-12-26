@@ -80,7 +80,10 @@ type Changes =
 
 function blocksOf(root: Element): Block[];
 function compare(before: Element, after: Element): Changes;
-function mark(changes: Changes): void;
+/** Where to scroll for one change. */
+type Target = { el: Element; align: "start" | "end" };
+
+function mark(changes: Change[]): Target[];
 function clearMarks(root: Element): void;
 ```
 
@@ -97,7 +100,9 @@ The last-read HTML is parsed with `DOMParser` into a separate document, which ru
 
 ### Order of work on the live article
 
-`compare` must run before `addCopyButtons` and `renderDiagrams`, because both replace elements. A changed `pre` is wrapped in `div.change-block` and the wrapper carries the mark. The mark then survives when a diagram replaces its `pre`.
+`compare` must run before `addCopyButtons` and `renderDiagrams`, because both replace elements. A changed `pre` is wrapped in `div.change-block` and the wrapper carries the mark. The mark then survives when a diagram replaces its `pre`. An `hr` or an image is wrapped too, because it cannot show a mark itself. A table row shows its mark on the first cell.
+
+`mark` returns one scroll target per change. The bar uses these references: a changed `pre` may be gone by the time the owner clicks "Next", and a selector could match a class that the document brought along.
 
 ### `Viewer`
 

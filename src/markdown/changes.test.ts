@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { blocksOf, compare, type Changes } from "./changes";
+import { describe, expect, it, vi } from "vitest";
+import { blocksOf, clearMarks, compare, mark, type Changes } from "./changes";
+import { addCopyButtons } from "./codeCopy";
+import { renderDiagrams } from "./mermaid";
 import { renderMarkdown } from "./render";
+
+vi.mock("mermaid", () => ({
+  default: { initialize: () => {}, render: async () => ({ svg: "<svg><text>drawn</text></svg>" }) },
+}));
 
 const parse = async (src: string) =>
   new DOMParser().parseFromString(await renderMarkdown(src), "text/html").body;
@@ -144,5 +150,69 @@ describe("compare", () => {
 
   it("does not call a document rewritten when most of it was only removed", async () => {
     expect(await diff(paragraphs(20, 0), "old 0\n\nold 19")).toEqual(['removed before "old 19"']);
+  });
+});
+
+describe("mark", () => {
+  /** Marks the change from `before` to `after`, as the Viewer does. */
+  async function marked(before: string, after: string) {
+    const article = document.createElement("article");
+    article.innerHTML = await renderMarkdown(after);
+    const changes = compare(await parse(before), article);
+    return { article, targets: changes.status === "some" ? mark(changes.changes) : [] };
+  }
+  const labels = (root: Element, selector: string) => [...root.querySelectorAll(selector)].map(label);
+
+  it("marks changed paragraphs and items, and returns one target per change", async () => {
+    const { article, targets } = await marked("a\n\nb\n\nc\n\n- x\n  - y", "A\n\nB\n\nc\n\n- x\n  - Y");
+    expect(labels(article, ".change-mark")).toEqual(["A", "B", "Y"]);
+    expect(targets.map((t) => label(t.el))).toEqual(["A", "Y"]);
+  });
+
+  it("marks a table row on its first cell", async () => {
+    const table = (x: string) => `| h | i |\n|---|---|\n| 1 | ${x} |\n| 3 | 4 |`;
+    const { article } = await marked(table("2"), table("20"));
+    expect(labels(article, ".change-mark")).toEqual(["1"]);
+    expect(article.querySelector(".change-mark")?.tagName).toBe("TD");
+  });
+
+  it("marks the block next to a removal", async () => {
+    const middle = await marked("a\n\nx\n\nb", "a\n\nb");
+    expect(labels(middle.article, ".change-removed-before")).toEqual(["b"]);
+    const end = await marked("a\n\nb\n\nx", "a\n\nb");
+    expect(labels(end.article, ".change-removed-after")).toEqual(["b"]);
+    expect(middle.article.querySelector(".change-mark")).toBeNull();
+  });
+
+  it("keeps the mark and the target when a code block or a diagram is replaced", async () => {
+    const doc = (n: number) => `\`\`\`js\nf(${n})\n\`\`\`\n\ntext\n\n\`\`\`mermaid\ngraph TD; A-->B${n}\n\`\`\``;
+    const { article, targets } = await marked(doc(1), doc(2));
+    addCopyButtons(article);
+    await renderDiagrams(article, { dark: false, isCurrent: () => true });
+    const [code, diagram] = article.querySelectorAll(".change-mark");
+    expect(code.querySelector("pre.shiki")).not.toBeNull();
+    expect(diagram.querySelector("figure.mermaid")).not.toBeNull();
+    expect(targets.map((t) => t.el)).toEqual([code, diagram]);
+  });
+
+  it("wraps a code block once when blocks were removed on both sides of it", async () => {
+    const { article, targets } = await marked("x\n\n```\ncode\n```\n\ny", "```\ncode\n```");
+    expect(targets).toHaveLength(2);
+    expect(targets[0].el).toBe(targets[1].el);
+    expect(targets[0].el).toHaveClass("change-removed-before", "change-removed-after");
+    expect(article.children).toHaveLength(1);
+  });
+
+  it("clears every mark and keeps the content", async () => {
+    const { article } = await marked("a\n\nx\n\n```\n1\n```", "a\n\n```\n2\n```\n\nb");
+    expect(article.querySelector(".change-mark")).not.toBeNull();
+    clearMarks(article);
+    expect(article.querySelector("[class*=change-mark], [class*=change-removed]")).toBeNull();
+    expect(blocksOf(article).map((b) => label(b.el))).toEqual(["a", "2", "b"]);
+
+    const emptied = await marked("a", "");
+    expect(emptied.article).toHaveClass("change-removed-before");
+    clearMarks(emptied.article);
+    expect(emptied.article).not.toHaveClass("change-removed-before");
   });
 });
