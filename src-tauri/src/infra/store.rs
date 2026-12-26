@@ -48,6 +48,13 @@ const MIGRATIONS: &[&str] = &[
         key   TEXT PRIMARY KEY,
         value TEXT NOT NULL
      );",
+    // v5 (#30): the text of each file as the owner last read it.
+    "CREATE TABLE last_read (
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        rel_path   TEXT    NOT NULL,
+        content    TEXT    NOT NULL,
+        PRIMARY KEY (project_id, rel_path)
+     );",
 ];
 
 /// An Inbox item as listed for the UI.
@@ -397,6 +404,46 @@ impl Store {
 }
 
 impl Store {
+    /// The file's text as the owner last read it, if any was stored.
+    pub fn last_read(&self, project: ProjectId, rel: &str) -> Result<Option<String>, DomainError> {
+        self.conn
+            .query_row(
+                "SELECT content FROM last_read WHERE project_id = ?1 AND rel_path = ?2",
+                params![project.0, rel],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(storage)
+    }
+
+    pub fn set_last_read(
+        &self,
+        project: ProjectId,
+        rel: &str,
+        content: &str,
+    ) -> Result<(), DomainError> {
+        self.conn
+            .execute(
+                "INSERT INTO last_read (project_id, rel_path, content) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (project_id, rel_path) DO UPDATE SET content = excluded.content",
+                params![project.0, rel, content],
+            )
+            .map(|_| ())
+            .map_err(storage)
+    }
+
+    pub fn delete_last_read(&self, project: ProjectId, rel: &str) -> Result<(), DomainError> {
+        self.conn
+            .execute(
+                "DELETE FROM last_read WHERE project_id = ?1 AND rel_path = ?2",
+                params![project.0, rel],
+            )
+            .map(|_| ())
+            .map_err(storage)
+    }
+}
+
+impl Store {
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, DomainError> {
         self.conn
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
@@ -668,6 +715,65 @@ mod tests {
         store.delete_project(p).unwrap();
         assert!(store.list_inbox(10).unwrap().is_empty());
         assert_eq!(store.unread_counts().unwrap().total, 0);
+    }
+
+    #[test]
+    fn stores_the_last_read_text_per_file() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.insert_project("A", "/p/a").unwrap();
+        let q = store.insert_project("B", "/p/b").unwrap();
+        assert_eq!(store.last_read(p, "a.md").unwrap(), None);
+
+        store.set_last_read(p, "a.md", "# One\r\n").unwrap();
+        store.set_last_read(q, "a.md", "other project").unwrap();
+        store.set_last_read(p, "a.md", "# Two\r\n").unwrap();
+        assert_eq!(
+            store.last_read(p, "a.md").unwrap().as_deref(),
+            Some("# Two\r\n")
+        );
+        assert_eq!(
+            store.last_read(q, "a.md").unwrap().as_deref(),
+            Some("other project")
+        );
+
+        store.delete_last_read(p, "a.md").unwrap();
+        assert_eq!(store.last_read(p, "a.md").unwrap(), None);
+        assert!(store.last_read(q, "a.md").unwrap().is_some());
+    }
+
+    #[test]
+    fn last_read_texts_are_dropped_with_the_project() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.insert_project("A", "/p/a").unwrap();
+        store.set_last_read(p, "a.md", "text").unwrap();
+        store.delete_project(p).unwrap();
+        assert_eq!(store.last_read(p, "a.md").unwrap(), None);
+    }
+
+    #[test]
+    fn upgrades_a_v4_database_keeping_its_data() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("kidock.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..4] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 4_i64).unwrap();
+            conn.execute_batch(
+                "INSERT INTO projects (id, name, path, created_at) VALUES (7, 'Old', '/p/old', 0);
+                 INSERT INTO inbox_items (project_id, rel_path, kind, changed_at)
+                   VALUES (7, 'a.md', 'created', 1);",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len());
+        assert_eq!(store.list_inbox(10).unwrap().len(), 1);
+        let p = ProjectId(7);
+        assert_eq!(store.last_read(p, "a.md").unwrap(), None);
+        store.set_last_read(p, "a.md", "text").unwrap();
+        assert!(store.last_read(p, "a.md").unwrap().is_some());
     }
 
     #[test]
