@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ApiProvider } from "../api/context";
 import { createMockApi } from "../api/mockApi";
-import { KidockError } from "../api/types";
+import { KidockError, type KidockApi } from "../api/types";
 import { COPY_MESSAGE_MS } from "../markdown/codeCopy";
-import { renderWithApi } from "../test/utils";
+import { renderDiagrams } from "../markdown/mermaid";
+import { renderWithApi, spyApi } from "../test/utils";
 import { Viewer } from "./Viewer";
 
 // Diagram rendering is covered by src/markdown/mermaid.test.ts. Loading the
@@ -241,7 +242,8 @@ describe("Viewer", () => {
       rerender(<Viewer file={file} version={1} placeholder="" />);
       await screen.findByText("ls -la");
       fireEvent.click(await screen.findByRole("button", { name: "Copy code" }));
-      expect(await screen.findByRole("status")).toHaveTextContent("Copied");
+      // By text: the change bar is a second status message here (#30).
+      expect(await screen.findByText("Copied")).toHaveAttribute("role", "status");
       expect(mock.copiedTexts).toEqual(["ls -la"]);
     });
   });
@@ -324,6 +326,245 @@ describe("Viewer", () => {
       rerender(<Viewer file={open("b.md")} placeholder="" />);
       await screen.findByRole("heading", { name: "Second" });
       expect(toast()?.classList.contains("visible") ?? false).toBe(false);
+    });
+  });
+
+  describe("changes since the last read (#30)", () => {
+    const V1 = "# T\n\none\n\ntwo\n\nthree";
+    const file = open("r.md");
+    const docApi = (content = V1) =>
+      createMockApi({ projects: [{ name: "p", path: "/mock/p", files: { "r.md": content, "b.md": "# Second" } }] });
+    type Mock = ReturnType<typeof docApi>;
+
+    const marked = () => [...document.querySelectorAll(".change-mark")].map((el) => el.textContent);
+    const seen = () => screen.findByRole("button", { name: "Mark as seen" });
+    const bar = () => screen.queryByRole("button", { name: "Mark as seen" });
+    const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+
+    /** Renders the viewer; `save` changes the file on disk and reloads it, like App. */
+    function start(mock: Mock, viewerApi: KidockApi = mock) {
+      let version = 0;
+      const ui = (f: typeof file) => <Viewer file={f} version={version} placeholder="" />;
+      const { rerender } = renderWithApi(ui(file), viewerApi);
+      return {
+        show: (f: typeof file) => rerender(ui(f)),
+        save(content: string) {
+          mock.emitChanges([{ projectId: 1, relPath: "r.md", kind: "updated", content }]);
+          version++;
+          rerender(ui(file));
+        },
+      };
+    }
+    /** A mock whose stored version is V1 and whose file has `content`. */
+    async function readBefore(content: string) {
+      const mock = docApi(content);
+      await mock.setLastRead(1, "r.md", V1);
+      return mock;
+    }
+
+    it("stores the shown version on the first open and marks nothing", async () => {
+      const mock = docApi();
+      start(mock);
+      await screen.findByText("two");
+      await settle();
+      expect(await mock.lastRead(1, "r.md")).toBe(V1);
+      expect(marked()).toEqual([]);
+      expect(bar()).toBeNull();
+    });
+
+    it("marks a live update, and adds up several saves", async () => {
+      const mock = docApi();
+      const { save } = start(mock);
+      await screen.findByText("two");
+      save("# T\n\nONE\n\ntwo\n\nthree");
+      await screen.findByText("ONE");
+      save("# T\n\nONE\n\ntwo\n\nTHREE");
+      await screen.findByText("THREE");
+      expect(marked()).toEqual(["ONE", "THREE"]);
+      expect(screen.getByRole("status")).toHaveTextContent("2 changes");
+      expect(await mock.lastRead(1, "r.md")).toBe(V1);
+    });
+
+    it("marks changes made before the file was opened, and keeps them after another file was open", async () => {
+      const mock = await readBefore(V1.replace("two", "TWO"));
+      const { show } = start(mock);
+      await screen.findByText("TWO");
+      expect(marked()).toEqual(["TWO"]);
+      show(open("b.md"));
+      await screen.findByRole("heading", { name: "Second" });
+      expect(bar()).toBeNull();
+      show(file);
+      await screen.findByText("TWO");
+      expect(marked()).toEqual(["TWO"]);
+    });
+
+    it("clears the marks on 'Mark as seen'; the next update shows only what is new", async () => {
+      const mock = await readBefore(V1.replace("one", "ONE"));
+      const { save } = start(mock);
+      fireEvent.click(await seen());
+      await waitFor(() => expect(bar()).toBeNull());
+      expect(marked()).toEqual([]);
+      expect(await mock.lastRead(1, "r.md")).toBe(V1.replace("one", "ONE"));
+
+      save("# T\n\nONE\n\ntwo\n\nTHREE");
+      await screen.findByText("THREE");
+      expect(marked()).toEqual(["THREE"]);
+    });
+
+    it("compares a fresh article when a reload renders the same HTML", async () => {
+      // Copy buttons and diagrams change the article after it is shown.
+      const doc = "one\n\n```sh\nnpm test\n```\n\n```mermaid\ngraph TD; A-->B\n```";
+      vi.mocked(renderDiagrams).mockImplementation(async (root) => {
+        root.querySelector("pre.mermaid-src")?.replaceWith(document.createElement("figure"));
+      });
+      try {
+        const mock = docApi(doc);
+        await mock.setLastRead(1, "r.md", doc.replace("one", "zero"));
+        const { save } = start(mock);
+        await screen.findByRole("button", { name: "Copy code" });
+        expect(marked()).toEqual(["one"]);
+        save(`${doc}\n`); // other source, same HTML
+        await settle();
+        expect(marked()).toEqual(["one"]);
+        expect(screen.getAllByRole("button", { name: "Copy code" })).toHaveLength(1);
+      } finally {
+        vi.mocked(renderDiagrams).mockImplementation(async () => {});
+      }
+    });
+
+    it("shows no marks when only the source differs", async () => {
+      start(await readBefore(V1.replace("one", "one  ") + "\n"));
+      await screen.findByText("two");
+      expect(bar()).toBeNull();
+    });
+
+    it("shows a rewritten document without marks", async () => {
+      start(await readBefore("a\n\nb\n\nc\n\nd\n\ne"));
+      await seen();
+      expect(screen.getByRole("status")).toHaveTextContent("Mostly rewritten");
+      expect(marked()).toEqual([]);
+    });
+
+    it("ignores marks that the document brings along", async () => {
+      start(docApi('<p class="change-mark change-removed-before">fake</p>'));
+      await screen.findByText("fake");
+      expect(document.querySelector(".change-mark, .change-removed-before")).toBeNull();
+    });
+
+    it("never puts the last-read text in the page", async () => {
+      const mock = docApi("new");
+      await mock.setLastRead(1, "r.md", "SECRET <img src=x onerror=alert(1)>");
+      start(mock);
+      await seen();
+      expect(document.body.innerHTML).not.toMatch(/SECRET|onerror/);
+    });
+
+    /** Holds the calls to one method until they are released. */
+    function hold(api: Mock, method: "readMarkdown" | "lastRead" | "setLastRead") {
+      const waiting: Array<() => void> = [];
+      let holding = false;
+      const original = api[method] as (...args: unknown[]) => Promise<unknown>;
+      const held = {
+        ...api,
+        [method]: async (...args: unknown[]) => {
+          const result = holding && method !== "setLastRead" ? await original(...args) : undefined;
+          if (holding) await new Promise<void>((r) => waiting.push(r));
+          return result === undefined ? original(...args) : result;
+        },
+      } as Mock;
+      return {
+        api: held,
+        hold: () => (holding = true),
+        release: () => {
+          holding = false;
+          waiting.splice(0).forEach((r) => r());
+        },
+      };
+    }
+
+    it("compares a load in flight with the version that was marked as seen meanwhile", async () => {
+      const v2 = V1.replace("one", "ONE");
+      const mock = await readBefore(v2);
+      const slow = hold(mock, "lastRead");
+      const { save } = start(mock, slow.api);
+      const button = await seen();
+      slow.hold();
+      save(v2.replace("three", "THREE")); // has read V1 as the last-read version
+      await settle();
+      fireEvent.click(button);
+      await settle();
+      expect(marked()).toEqual([]); // v2 is still on screen, and seen
+      slow.release();
+      await screen.findByText("THREE");
+      await settle();
+      expect(marked()).toEqual(["THREE"]);
+    });
+
+    it("compares again when a newer version appears before the save finishes", async () => {
+      const v2 = V1.replace("one", "ONE");
+      const mock = await readBefore(v2);
+      const slow = hold(mock, "setLastRead");
+      const reads = hold(slow.api, "readMarkdown");
+      const { save } = start(mock, reads.api);
+      const button = await seen();
+      slow.hold();
+      reads.hold();
+      save(v2.replace("three", "THREE"));
+      fireEvent.click(button);
+      await settle();
+      slow.release();
+      reads.release();
+      await screen.findByText("THREE");
+      await settle();
+      expect(marked()).toEqual(["THREE"]);
+      expect(await mock.lastRead(1, "r.md")).toBe(v2);
+    });
+
+    it("stores nothing for a first load that was superseded", async () => {
+      const mock = docApi();
+      const slow = hold(mock, "readMarkdown");
+      const spy = spyApi(slow.api);
+      slow.hold();
+      const { save } = start(mock, spy.api);
+      await settle();
+      save("# Newer");
+      slow.release();
+      await screen.findByRole("heading", { name: "Newer" });
+      await settle();
+      expect(spy.calls.filter((c) => c.method === "setLastRead").map((c) => c.args)).toEqual([
+        [1, "r.md", "# Newer"],
+      ]);
+    });
+
+    it("marks an update that arrives while the first version is still being stored", async () => {
+      const mock = docApi();
+      const slow = hold(mock, "setLastRead");
+      slow.hold();
+      const { save } = start(mock, slow.api);
+      await screen.findByText("two");
+      save(V1.replace("two", "TWO"));
+      await settle();
+      slow.release();
+      await screen.findByText("TWO");
+      expect(marked()).toEqual(["TWO"]);
+    });
+
+    it("keeps the marks when saving fails", async () => {
+      const mock = await readBefore(V1.replace("one", "ONE"));
+      start(mock, { ...mock, setLastRead: () => Promise.reject(new KidockError("Storage", "locked")) });
+      fireEvent.click(await seen());
+      await settle();
+      expect(marked()).toEqual(["ONE"]);
+      expect(bar()).not.toBeNull();
+    });
+
+    it("opens the document when the last-read version cannot be read, and does not replace it", async () => {
+      const mock = await readBefore(V1.replace("one", "ONE"));
+      start(mock, { ...mock, lastRead: () => Promise.reject(new KidockError("Storage", "locked")) });
+      await screen.findByText("ONE");
+      await settle();
+      expect(bar()).toBeNull();
+      expect(await mock.lastRead(1, "r.md")).toBe(V1);
     });
   });
 });

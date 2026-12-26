@@ -112,6 +112,19 @@ fn project_lifecycle_over_ipc() {
     );
     assert_eq!(invoke(&webview, "mark_all_read", json!({})), Ok(json!(0)));
 
+    // Last-read text: `null` until it is set.
+    let file = json!({ "projectId": id, "rel": "docs/a.md" });
+    assert_eq!(invoke(&webview, "last_read", file.clone()), Ok(Value::Null));
+    assert_eq!(
+        invoke(
+            &webview,
+            "set_last_read",
+            json!({ "projectId": id, "rel": "docs/a.md", "content": "# A" })
+        ),
+        Ok(json!(true))
+    );
+    assert_eq!(invoke(&webview, "last_read", file), Ok(json!("# A")));
+
     // External links: only http(s) may leave the app.
     for url in ["javascript:alert(1)", "file:///etc/passwd"] {
         let err = invoke(&webview, "open_external", json!({ "url": url })).unwrap_err();

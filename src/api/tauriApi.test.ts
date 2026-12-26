@@ -83,6 +83,20 @@ describe("tauriApi", () => {
     ]);
   });
 
+  it("reads and stores the last-read text with the expected names and arguments", async () => {
+    const calls: Array<{ cmd: string; payload: unknown }> = [];
+    mockIPC((cmd, payload) => {
+      calls.push({ cmd, payload });
+      return { last_read: null, set_last_read: true }[cmd];
+    });
+    await expect(tauriApi.lastRead(2, "docs/a.md")).resolves.toBeNull();
+    await expect(tauriApi.setLastRead(2, "docs/a.md", "# A")).resolves.toBe(true);
+    expect(calls).toEqual([
+      { cmd: "last_read", payload: { projectId: 2, rel: "docs/a.md" } },
+      { cmd: "set_last_read", payload: { projectId: 2, rel: "docs/a.md", content: "# A" } },
+    ]);
+  });
+
   it("converts backend CommandError payloads into KidockError", async () => {
     mockIPC(() => {
       throw { kind: "OverlapsProject", message: "this folder is inside, or contains, another project" };

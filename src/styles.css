@@ -807,6 +807,7 @@ button {
   z-index: 2;
   height: 0;
   pointer-events: none;
+  container-type: inline-size; /* for the change bar */
 }
 
 .viewer-copy {
@@ -903,6 +904,190 @@ button {
   .viewer-toast.visible {
     animation: none;
   }
+}
+
+/* Changes since the last read (#30, src/markdown/changes.ts). Marks are borders:
+   a shape beside the text, and still drawn in Windows high-contrast mode. */
+.change-mark,
+.change-removed-before,
+.change-removed-after {
+  /* Distance from the block to its mark in the article's left margin. */
+  --mark-x: -16px;
+  position: relative;
+  scroll-margin: 60px 0; /* clear of the change bar */
+}
+
+.change-mark::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--mark-x);
+  border-left: 4px solid var(--accent);
+  border-radius: 2px;
+}
+
+/* A wedge that points at the gap where something was removed. */
+.change-removed-before::before,
+.change-removed-after::after {
+  content: "";
+  position: absolute;
+  left: var(--mark-x);
+  border: 5px solid transparent;
+  border-left: 8px solid var(--danger);
+}
+
+.change-removed-before::before {
+  top: -13px;
+}
+
+.change-removed-after::after {
+  bottom: -13px;
+}
+
+/* Items: left of the bullet, or in the article's margin for a top-level list. */
+li:is(.change-mark, .change-removed-before, .change-removed-after) {
+  --mark-x: -39px;
+}
+
+.markdown-body > :is(ul, ol) > li:is(.change-mark, .change-removed-before, .change-removed-after) {
+  --mark-x: -56px;
+}
+
+/* Nested lists have marks of their own: hide the outer item's mark beside them. */
+li.change-mark > :is(ul, ol) {
+  position: relative;
+}
+
+li.change-mark > :is(ul, ol)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--mark-x);
+  width: 4px;
+  background: var(--bg);
+}
+
+blockquote > :is(.change-mark, .change-removed-before, .change-removed-after) {
+  --mark-x: -11px;
+}
+
+/* A table clips what is outside it. */
+:is(th, td, caption):is(.change-mark, .change-removed-before, .change-removed-after) {
+  --mark-x: 0px;
+}
+
+/* No gap to sit in: on the edge between two items or rows. */
+:is(li, th, td).change-removed-before::before {
+  top: -5px;
+}
+
+:is(li, th, td).change-removed-after::after {
+  bottom: -5px;
+}
+
+/* Everything was removed: the marker is on the empty article itself. */
+.markdown-body.change-removed-before {
+  --mark-x: 16px;
+}
+
+.markdown-body.change-removed-before::before {
+  top: 24px;
+}
+
+span.change-block {
+  display: inline-block;
+}
+
+.change-bar {
+  position: absolute;
+  top: 12px;
+  right: 56px;
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 64px);
+  height: 32px;
+  padding: 0 4px 0 10px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+  pointer-events: auto;
+}
+
+.change-count {
+  margin-right: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.change-bar button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 4px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.change-bar button:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+
+.change-bar button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.change-bar .change-seen {
+  margin-left: 2px;
+  padding: 0 8px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.change-seen svg {
+  display: none;
+}
+
+@container (max-width: 340px) {
+  .change-bar {
+    right: 52px;
+    max-width: calc(100% - 56px);
+    padding: 0 3px 0 8px;
+  }
+  .change-count {
+    margin-right: 2px;
+  }
+  .change-bar button,
+  .change-bar .change-seen {
+    margin: 0;
+    padding: 0 3px;
+  }
+  .change-seen span {
+    display: none;
+  }
+  .change-seen svg {
+    display: block;
+  }
+}
+
+.change-bar svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Remote or out-of-project images are not loaded (see src/markdown/sanitize.ts). */

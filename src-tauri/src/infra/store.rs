@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::domain::inbox::{self, InboxOp, ItemKind, ItemState};
-use crate::domain::{DomainError, FileState, ProjectChange, ProjectId};
+use crate::domain::{ChangeKind, DomainError, FileState, ProjectChange, ProjectId};
 
 /// Schema migrations, applied in order. Index `i` upgrades version `i` → `i + 1`.
 const MIGRATIONS: &[&str] = &[
@@ -47,6 +47,13 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE settings (
         key   TEXT PRIMARY KEY,
         value TEXT NOT NULL
+     );",
+    // v5 (#30): the text of each file as the owner last read it.
+    "CREATE TABLE last_read (
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        rel_path   TEXT    NOT NULL,
+        content    TEXT    NOT NULL,
+        PRIMARY KEY (project_id, rel_path)
      );",
 ];
 
@@ -269,7 +276,8 @@ impl Store {
 }
 
 impl Store {
-    /// Applies a batch of detected changes to the Inbox in one transaction.
+    /// Applies a batch of detected changes to the Inbox in one transaction, and
+    /// drops the last-read text of deleted files.
     pub fn record_changes(
         &mut self,
         changes: &[ProjectChange],
@@ -294,8 +302,14 @@ impl Store {
             let mut remove = tx
                 .prepare_cached("DELETE FROM inbox_items WHERE project_id = ?1 AND rel_path = ?2")
                 .map_err(storage)?;
+            let mut forget = tx
+                .prepare_cached("DELETE FROM last_read WHERE project_id = ?1 AND rel_path = ?2")
+                .map_err(storage)?;
             for c in changes {
                 let rel = c.rel.to_wire();
+                if c.kind == ChangeKind::Deleted {
+                    forget.execute(params![c.project.0, rel]).map_err(storage)?;
+                }
                 let existing = get
                     .query_row(params![c.project.0, rel], |r| {
                         Ok((
@@ -392,6 +406,46 @@ impl Store {
     pub fn mark_all_read(&self) -> Result<usize, DomainError> {
         self.conn
             .execute("UPDATE inbox_items SET read = 1 WHERE read = 0", [])
+            .map_err(storage)
+    }
+}
+
+impl Store {
+    /// The file's text as the owner last read it, if any was stored.
+    pub fn last_read(&self, project: ProjectId, rel: &str) -> Result<Option<String>, DomainError> {
+        self.conn
+            .query_row(
+                "SELECT content FROM last_read WHERE project_id = ?1 AND rel_path = ?2",
+                params![project.0, rel],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(storage)
+    }
+
+    pub fn set_last_read(
+        &self,
+        project: ProjectId,
+        rel: &str,
+        content: &str,
+    ) -> Result<(), DomainError> {
+        self.conn
+            .execute(
+                "INSERT INTO last_read (project_id, rel_path, content) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (project_id, rel_path) DO UPDATE SET content = excluded.content",
+                params![project.0, rel, content],
+            )
+            .map(|_| ())
+            .map_err(storage)
+    }
+
+    pub fn delete_last_read(&self, project: ProjectId, rel: &str) -> Result<(), DomainError> {
+        self.conn
+            .execute(
+                "DELETE FROM last_read WHERE project_id = ?1 AND rel_path = ?2",
+                params![project.0, rel],
+            )
+            .map(|_| ())
             .map_err(storage)
     }
 }
@@ -668,6 +722,90 @@ mod tests {
         store.delete_project(p).unwrap();
         assert!(store.list_inbox(10).unwrap().is_empty());
         assert_eq!(store.unread_counts().unwrap().total, 0);
+    }
+
+    #[test]
+    fn stores_the_last_read_text_per_file() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.insert_project("A", "/p/a").unwrap();
+        let q = store.insert_project("B", "/p/b").unwrap();
+        assert_eq!(store.last_read(p, "a.md").unwrap(), None);
+
+        store.set_last_read(p, "a.md", "# One\r\n").unwrap();
+        store.set_last_read(q, "a.md", "other project").unwrap();
+        store.set_last_read(p, "a.md", "# Two\r\n").unwrap();
+        assert_eq!(
+            store.last_read(p, "a.md").unwrap().as_deref(),
+            Some("# Two\r\n")
+        );
+        assert_eq!(
+            store.last_read(q, "a.md").unwrap().as_deref(),
+            Some("other project")
+        );
+
+        store.delete_last_read(p, "a.md").unwrap();
+        assert_eq!(store.last_read(p, "a.md").unwrap(), None);
+        assert!(store.last_read(q, "a.md").unwrap().is_some());
+    }
+
+    #[test]
+    fn last_read_texts_are_dropped_with_the_project() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.insert_project("A", "/p/a").unwrap();
+        store.set_last_read(p, "a.md", "text").unwrap();
+        store.delete_project(p).unwrap();
+        assert_eq!(store.last_read(p, "a.md").unwrap(), None);
+    }
+
+    #[test]
+    fn a_deletion_drops_the_last_read_text_and_an_update_keeps_it() {
+        use crate::domain::ChangeKind::*;
+        let mut store = Store::open_in_memory().unwrap();
+        let p = store.insert_project("A", "/p/a").unwrap();
+        for rel in ["gone.md", "edited.md"] {
+            store.set_last_read(p, rel, "v1").unwrap();
+        }
+        // Neither file has an Inbox item, as after a first open.
+        store
+            .record_changes(
+                &[
+                    change(p, "gone.md", Deleted),
+                    change(p, "edited.md", Updated),
+                ],
+                1,
+            )
+            .unwrap();
+        assert_eq!(store.last_read(p, "gone.md").unwrap(), None);
+        assert_eq!(
+            store.last_read(p, "edited.md").unwrap().as_deref(),
+            Some("v1")
+        );
+    }
+
+    #[test]
+    fn upgrades_a_v4_database_keeping_its_data() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("kidock.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..4] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 4_i64).unwrap();
+            conn.execute_batch(
+                "INSERT INTO projects (id, name, path, created_at) VALUES (7, 'Old', '/p/old', 0);
+                 INSERT INTO inbox_items (project_id, rel_path, kind, changed_at)
+                   VALUES (7, 'a.md', 'created', 1);",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len());
+        assert_eq!(store.list_inbox(10).unwrap().len(), 1);
+        let p = ProjectId(7);
+        assert_eq!(store.last_read(p, "a.md").unwrap(), None);
+        store.set_last_read(p, "a.md", "text").unwrap();
+        assert!(store.last_read(p, "a.md").unwrap().is_some());
     }
 
     #[test]

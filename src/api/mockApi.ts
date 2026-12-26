@@ -34,6 +34,8 @@ type MockOptions = {
 };
 
 const MAX_NAME_CHARS = 100;
+/** Mirrors `LAST_READ_MAX_BYTES` in src-tauri/src/commands/mod.rs. */
+const LAST_READ_MAX_BYTES = 2 * 1024 * 1024;
 
 /** Mirrors `DEFAULT_PATTERNS` in src-tauri/src/domain/filter.rs. */
 export const DEFAULT_EXCLUSIONS = [
@@ -112,6 +114,7 @@ export function createMockApi(
   const inbox = new Map<string, Item>();
   const key = (projectId: number, relPath: string) => `${projectId}\n${relPath}`;
   for (const item of seed.inbox ?? []) inbox.set(key(item.projectId, item.relPath), { ...item });
+  const lastRead = new Map<string, string>();
   const wait = () => new Promise((r) => setTimeout(r, delayMs));
   const segments = (path: string) => path.toLowerCase().split(/[\\/]/).filter(Boolean);
   const startsWith = (a: string[], b: string[]) => b.every((s, i) => a[i] === s);
@@ -179,6 +182,7 @@ export function createMockApi(
       project(projectId);
       projects.delete(projectId);
       for (const [k, item] of inbox) if (item.projectId === projectId) inbox.delete(k);
+      for (const k of lastRead.keys()) if (k.startsWith(`${projectId}\n`)) lastRead.delete(k);
     },
 
     async listInbox() {
@@ -323,6 +327,7 @@ export function createMockApi(
         const existing = inbox.get(k);
         if (c.kind === "deleted") {
           inbox.delete(k);
+          lastRead.delete(k);
           continue;
         }
         const kind =
@@ -340,6 +345,21 @@ export function createMockApi(
       const content = checkRel(projectId, rel)[rel];
       if (content === undefined) throw new KidockError("NotFound", "file or directory not found");
       return content;
+    },
+
+    async lastRead(projectId, rel) {
+      await wait();
+      project(projectId);
+      return lastRead.get(key(projectId, rel)) ?? null;
+    },
+
+    async setLastRead(projectId, rel, content) {
+      await wait();
+      project(projectId);
+      const fits = new TextEncoder().encode(content).length <= LAST_READ_MAX_BYTES;
+      if (fits) lastRead.set(key(projectId, rel), content);
+      else lastRead.delete(key(projectId, rel));
+      return fits;
     },
   };
   return api;

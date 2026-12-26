@@ -85,6 +85,9 @@ export const tauriApi: KidockApi = {
   },
   listDir: (projectId, relPath) => call<TreeEntry[]>("list_dir", { projectId, rel: relPath }),
   readMarkdown: (projectId, relPath) => call<string>("read_markdown", { projectId, rel: relPath }),
+  lastRead: (projectId, relPath) => call<string | null>("last_read", { projectId, rel: relPath }),
+  setLastRead: (projectId, relPath, content) =>
+    call<boolean>("set_last_read", { projectId, rel: relPath, content }),
   listInbox: () => call<InboxItem[]>("list_inbox"),
   inboxCounts: () => call<InboxCounts>("inbox_counts"),
   markRead: (projectId, relPath) => call<boolean>("mark_read", { projectId, rel: relPath }),

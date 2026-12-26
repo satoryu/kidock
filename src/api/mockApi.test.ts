@@ -127,6 +127,31 @@ describe("createMockApi", () => {
     expect(await api.listInbox()).toEqual([]);
   });
 
+  it("stores the last-read text until the file is deleted or its project removed", async () => {
+    const api = seeded();
+    expect(await api.lastRead(1, "README.md")).toBeNull();
+    expect(await api.setLastRead(1, "README.md", "v1")).toBe(true);
+    expect(await api.setLastRead(1, "docs/b.md", "v1")).toBe(true);
+
+    api.emitChanges([{ projectId: 1, relPath: "README.md", kind: "updated", content: "v2" }]);
+    expect(await api.lastRead(1, "README.md")).toBe("v1");
+    api.emitChanges([{ projectId: 1, relPath: "README.md", kind: "deleted" }]);
+    expect(await api.lastRead(1, "README.md")).toBeNull();
+    expect(await api.lastRead(1, "docs/b.md")).toBe("v1");
+
+    await api.removeProject(1);
+    await expect(api.lastRead(1, "docs/b.md")).rejects.toMatchObject({ kind: "ProjectNotFound" });
+  });
+
+  it("refuses a last-read text over 2 MiB and drops the older one", async () => {
+    const api = seeded();
+    const twoMib = 2 * 1024 * 1024;
+    expect(await api.setLastRead(1, "README.md", "x".repeat(twoMib))).toBe(true);
+    // Counted in bytes, as in the backend.
+    expect(await api.setLastRead(1, "README.md", `x${"é".repeat(twoMib / 2)}`)).toBe(false);
+    expect(await api.lastRead(1, "README.md")).toBeNull();
+  });
+
   it("applies exclusion patterns to listings like the backend", async () => {
     const api = createMockApi({
       projects: [{ name: "p", path: "/mock/p", files: { "a.md": "a", "scratch/x.md": "x", ".notes/h.md": "h" } }],

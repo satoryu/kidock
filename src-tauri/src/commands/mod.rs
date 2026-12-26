@@ -29,6 +29,9 @@ use crate::state::AppState;
 /// How many Inbox items are listed (older ones are kept and counted).
 pub const INBOX_LIMIT: usize = 500;
 
+/// Larger texts are not kept as a last-read version (#30).
+pub const LAST_READ_MAX_BYTES: usize = 2 * 1024 * 1024;
+
 /// File systems on these platforms are case-insensitive by default.
 const CASE_INSENSITIVE_FS: bool = cfg!(any(windows, target_os = "macos"));
 
@@ -211,6 +214,37 @@ pub fn do_read_markdown(
     Ok(fs_reader::read_markdown(&project.folder, &rel)?)
 }
 
+/// The file's text as the owner last read it; `None` before its first open.
+pub fn do_last_read(
+    state: &AppState,
+    id: ProjectId,
+    rel: &str,
+) -> Result<Option<String>, CommandError> {
+    state.project(id)?;
+    let rel = RelPath::parse(rel)?;
+    Ok(state.store().last_read(id, &rel.to_wire())?)
+}
+
+/// Stores the text on screen as the last-read version. A text over the limit
+/// is refused (`false`) and also drops the older version, so that later marks
+/// never compare with a version the owner has moved past.
+pub fn do_set_last_read(
+    state: &AppState,
+    id: ProjectId,
+    rel: &str,
+    content: &str,
+) -> Result<bool, CommandError> {
+    state.project(id)?;
+    let rel = RelPath::parse(rel)?.to_wire();
+    let fits = content.len() <= LAST_READ_MAX_BYTES;
+    if fits {
+        state.store().set_last_read(id, &rel, content)?;
+    } else {
+        state.store().delete_last_read(id, &rel)?;
+    }
+    Ok(fits)
+}
+
 pub fn do_list_inbox(state: &AppState) -> Result<Vec<InboxItemDto>, CommandError> {
     let rows = state.store().list_inbox(INBOX_LIMIT)?;
     Ok(rows.into_iter().map(InboxItemDto::from).collect())
@@ -351,6 +385,25 @@ pub fn read_markdown(
     rel: String,
 ) -> Result<String, CommandError> {
     do_read_markdown(&state, ProjectId(project_id), &rel)
+}
+
+#[tauri::command(async)]
+pub fn last_read(
+    state: State<'_, Arc<AppState>>,
+    project_id: i64,
+    rel: String,
+) -> Result<Option<String>, CommandError> {
+    do_last_read(&state, ProjectId(project_id), &rel)
+}
+
+#[tauri::command(async)]
+pub fn set_last_read(
+    state: State<'_, Arc<AppState>>,
+    project_id: i64,
+    rel: String,
+    content: String,
+) -> Result<bool, CommandError> {
+    do_set_last_read(&state, ProjectId(project_id), &rel, &content)
 }
 
 #[tauri::command(async)]
@@ -702,6 +755,51 @@ mod tests {
         assert_eq!(do_mark_all_read(&state).unwrap(), 2);
         do_remove_project(&state, pa.id).unwrap();
         assert_eq!(do_list_inbox(&state).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn last_read_round_trips_per_file() {
+        let dir = TempDir::new().unwrap();
+        let state = state();
+        let p = do_add_project(&state, None, dir.path()).unwrap();
+        assert_eq!(do_last_read(&state, p.id, "docs/a.md").unwrap(), None);
+        assert!(do_set_last_read(&state, p.id, "docs/a.md", "# A").unwrap());
+        assert_eq!(
+            do_last_read(&state, p.id, "docs/a.md").unwrap().as_deref(),
+            Some("# A")
+        );
+    }
+
+    #[test]
+    fn a_text_over_2_mib_is_refused_and_drops_the_older_version() {
+        const TWO_MIB: usize = 2 * 1024 * 1024;
+        let dir = TempDir::new().unwrap();
+        let state = state();
+        let p = do_add_project(&state, None, dir.path()).unwrap();
+        assert!(do_set_last_read(&state, p.id, "a.md", &"x".repeat(TWO_MIB)).unwrap());
+        assert!(do_last_read(&state, p.id, "a.md").unwrap().is_some());
+
+        // The limit counts bytes: this is 2 MiB + 1 byte in fewer characters.
+        let over = format!("x{}", "\u{e9}".repeat(TWO_MIB / 2));
+        assert!(!do_set_last_read(&state, p.id, "a.md", &over).unwrap());
+        assert_eq!(do_last_read(&state, p.id, "a.md").unwrap(), None);
+    }
+
+    #[test]
+    fn last_read_commands_reject_unknown_projects_and_escaping_paths() {
+        let dir = TempDir::new().unwrap();
+        let state = state();
+        let p = do_add_project(&state, None, dir.path()).unwrap();
+        for (id, rel, kind) in [
+            (ProjectId(42), "a.md", "ProjectNotFound"),
+            (p.id, "../escape.md", "OutsideRoot"),
+        ] {
+            assert_eq!(do_last_read(&state, id, rel).unwrap_err().kind, kind);
+            assert_eq!(
+                do_set_last_read(&state, id, rel, "x").unwrap_err().kind,
+                kind
+            );
+        }
     }
 
     #[test]
