@@ -148,6 +148,18 @@ describe("compare", () => {
     expect(await diff(paragraphs(4, 0), paragraphs(4, 4))).toHaveLength(1);
   });
 
+  it("calls a very large reordering rewritten instead of blocking the UI", () => {
+    const page = (order: number[]) => {
+      const root = document.createElement("div");
+      for (const n of order) root.append(Object.assign(document.createElement("p"), { textContent: `line ${n}` }));
+      return root;
+    };
+    // Swapping the halves changes 50% of the blocks, so the 80% rule does not apply.
+    const order = Array.from({ length: 5200 }, (_, i) => i);
+    const swapped = [...order.slice(2600), ...order.slice(0, 2600)];
+    expect(compare(page(order), page(swapped))).toEqual({ status: "rewritten" });
+  });
+
   it("does not call a document rewritten when most of it was only removed", async () => {
     expect(await diff(paragraphs(20, 0), "old 0\n\nold 19")).toEqual(['removed before "old 19"']);
   });

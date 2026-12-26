@@ -23,6 +23,11 @@ export type Changes =
 /** A document is "rewritten" when at least this share, and this many, of its blocks changed. */
 const REWRITTEN_SHARE = 0.8;
 const REWRITTEN_MIN_BLOCKS = 5;
+/**
+ * So is one whose blocks moved around more than this (insertions plus
+ * deletions): the time to diff grows with the square, and would block the UI.
+ */
+const MAX_MOVES = 5000;
 
 /** Elements whose children are blocks of their own. */
 const CONTAINERS = new Set(["UL", "OL", "TABLE", "THEAD", "TBODY", "TFOOT", "BLOCKQUOTE"]);
@@ -53,13 +58,15 @@ export function blocksOf(root: Element): Block[] {
 export function compare(before: Element, after: Element): Changes {
   const old = blocksOf(before);
   const now = blocksOf(after);
+  const pairs = matches(old, now);
+  if (!pairs) return { status: "rewritten" };
   const changes: Change[] = [];
   let changedBlocks = 0;
 
   // Each pair of matching blocks closes the gap of unmatched blocks before it.
   let oldFrom = 0;
   let nowFrom = 0;
-  for (const [oldTo, nowTo] of [...matches(old, now), [old.length, now.length]]) {
+  for (const [oldTo, nowTo] of [...pairs, [old.length, now.length]]) {
     if (nowTo > nowFrom) {
       changes.push({ kind: "changed", els: now.slice(nowFrom, nowTo).map((b) => b.el) });
       changedBlocks += nowTo - nowFrom;
@@ -83,8 +90,8 @@ export function compare(before: Element, after: Element): Changes {
   return { status: "some", changes };
 }
 
-/** Index pairs of the blocks that both versions share, in order. */
-function matches(old: Block[], now: Block[]): Array<[number, number]> {
+/** Index pairs of the blocks that both versions share, in order; `null` over `MAX_MOVES`. */
+function matches(old: Block[], now: Block[]): Array<[number, number]> | null {
   // A block that only one side has cannot match. Leaving those out keeps the
   // diff, which is quadratic in the number of differences, fast on large documents.
   const shared = (blocks: Block[], others: Block[]) => {
@@ -94,13 +101,17 @@ function matches(old: Block[], now: Block[]): Array<[number, number]> {
   const a = shared(old, now);
   const b = shared(now, old);
 
+  const runs = diffArrays(
+    a.map((x) => x.key),
+    b.map((x) => x.key),
+    { maxEditLength: MAX_MOVES },
+  );
+  if (!runs) return null;
+
   const pairs: Array<[number, number]> = [];
   let i = 0;
   let j = 0;
-  for (const run of diffArrays(
-    a.map((x) => x.key),
-    b.map((x) => x.key),
-  )) {
+  for (const run of runs) {
     if (run.removed) i += run.count;
     else if (run.added) j += run.count;
     else for (let n = 0; n < run.count; n++) pairs.push([a[i++].index, b[j++].index]);
