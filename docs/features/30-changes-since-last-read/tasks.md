@@ -11,7 +11,7 @@ Complete in order, with TDD. Each numbered task ends with its tests green and a 
 ## 2. Frontend
 
 - [x] 2.1 `KidockApi`, `tauriApi`, `mockApi`, with tests.
-- [ ] 2.2 Add `diff`. `changes.ts`: `blocksOf` and `compare`. Tests: paragraph, list item, nested list, table row, code, link target, checkbox, re-wrapped text, duplicate headings, removal at the start, middle, and end, rewritten.
+- [x] 2.2 Add `diff`. `changes.ts`: `blocksOf` and `compare`. Tests: paragraph, list item, nested list, table row, code, link target, checkbox, re-wrapped text, duplicate headings, removal at the start, middle, and end, rewritten.
 - [ ] 2.3 `mark` and `clearMarks`, including changed code blocks and diagrams.
 - [ ] 2.4 `Viewer`: load, first open, live update, "Mark as seen", a newer load in flight, failures.
 - [ ] 2.5 `ChangeBar`: count, previous and next with wrap, rewritten.

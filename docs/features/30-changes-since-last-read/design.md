@@ -86,7 +86,11 @@ function clearMarks(root: Element): void;
 
 - `blocksOf` walks the children of the article. It descends into `ul`, `ol`, `table`, and `blockquote`, so list items and rows are separate blocks. An item's key leaves out its nested lists, which are blocks of their own.
 - `key` is the element's HTML without heading `id`s, with whitespace collapsed outside `pre`. Keys therefore see changed links, formatting, and checkboxes, and ignore re-wrapped lines.
-- `compare` runs `diffArrays` from the `diff` package (BSD-3-Clause, bundled types, no dependencies) on the two key lists.
+- A key starts with the containers around the block, so text that became a quote or a numbered item is a change.
+- An item's key leaves out the `p` around its first paragraph. One blank line in a list makes markdown-it wrap every item in a `p`, and AC6 asks for a mark on the edited item only.
+- Raw HTML can leave text directly in a container. `blocksOf` wraps it in a `span`, so a change there is not missed.
+- `compare` runs `diffArrays` from the `diff` package (9.0.0, BSD-3-Clause, bundled types, no dependencies) on the two key lists. It first drops keys that only one side has. They cannot match, and the diff takes quadratic time in the number of differences.
+- "Rewritten" (F7) counts the added and modified blocks against the blocks on screen. A document that only lost blocks shows removal markers instead.
 - A removed run next to an added run is one `changed`. A removed run alone is `removed`.
 
 The last-read HTML is parsed with `DOMParser` into a separate document, which runs no scripts and loads no images. It is never inserted (N2). Marks are set with DOM APIs on the live article after sanitization, as `codeCopy.ts` does.
