@@ -109,12 +109,15 @@ The last-read HTML is parsed with `DOMParser` into a separate document, which ru
 - The load effect calls `readMarkdown`, then `lastRead`. It renders the last-read text only when that text differs.
 - When `lastRead` is `null`, it calls `setLastRead` after the document is on screen.
 - The `ok` view state gains `before: string | null`, the last-read HTML.
-- "Mark as seen" calls `setLastRead` with the shown `source`, then clears the marks. If a newer load is in flight, the Viewer restarts it, so it compares with the new last-read version. If saving fails, the marks stay.
-- If `lastRead` fails, the document still opens, without marks.
+- "Mark as seen" calls `setLastRead` with the shown `source`, then clears the marks. If a newer load is in flight, or finished before the save did, the Viewer loads again, so it compares with the new last-read version. If saving fails, the marks stay.
+- If `lastRead` fails, the document still opens, without marks. Nothing is stored then, because the current version would replace one that the owner has not checked against.
+- Saves run one after another, and a load waits for them before it calls `lastRead`. Commands run on a thread pool, so an update right after the first open could otherwise find no last-read version and become the first one itself.
+- The article gets a new React `key` for every load. React keeps the DOM when the HTML is the same, and by then copy buttons and diagrams have replaced blocks in it.
+- Mark classes that the document itself contains are removed after comparing.
 
 ### `ChangeBar` (new)
 
-A React component in `.viewer-overlay`, to the left of the copy button. It shows "3 changes", or "2 of 3" after a jump, with buttons named "Previous change", "Next change", and "Mark as seen". Opening a file stays at the top and does not jump.
+A React component in `.viewer-overlay`, to the left of the copy button. It shows "3 changes", or "2 of 3" after a jump, with buttons named "Previous change", "Next change", and "Mark as seen". Opening a file stays at the top and does not jump. In a narrow pane "Mark as seen" shows as a check icon with the same name.
 
 ### Mock API
 
