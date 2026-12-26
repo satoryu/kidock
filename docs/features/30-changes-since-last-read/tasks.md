@@ -1,0 +1,26 @@
+# Issue #30 — Tasks
+
+Complete in order, with TDD. Each numbered task ends with its tests green and a commit.
+
+## 1. Backend
+
+- [ ] 1.1 Store: migration v5, `last_read`, `set_last_read`. Tests: round trip, upsert, cascade on project removal, upgrade from v4.
+- [ ] 1.2 `record_changes` deletes the stored text on `Deleted`. Tests: deleted, updated keeps it.
+- [ ] 1.3 Commands `last_read` and `set_last_read` with the 2 MiB limit. Tests in `commands` and `tests/ipc.rs`.
+
+## 2. Frontend
+
+- [ ] 2.1 `KidockApi`, `tauriApi`, `mockApi`, with tests.
+- [ ] 2.2 Add `diff`. `changes.ts`: `blocksOf` and `compare`. Tests: paragraph, list item, nested list, table row, code, link target, checkbox, re-wrapped text, duplicate headings, removal at the start, middle, and end, rewritten.
+- [ ] 2.3 `mark` and `clearMarks`, including changed code blocks and diagrams.
+- [ ] 2.4 `Viewer`: load, first open, live update, "Mark as seen", a newer load in flight, failures.
+- [ ] 2.5 `ChangeBar`: count, previous and next with wrap, rewritten.
+- [ ] 2.6 Styles: margin marks, removal marker, bar, dark theme, narrow pane, reduced motion.
+
+## 3. Verification and docs
+
+- [ ] 3.1 All checks pass (Rust, frontend, typecheck).
+- [ ] 3.2 Browser check with the mock: AC1 to AC8, light and dark, and the time to open a large changed document.
+- [ ] 3.3 Real app on macOS: atomic save, three saves in a row, restart, delete, project removal.
+- [ ] 3.4 README (feature and privacy) and `CLAUDE.md`.
+- [ ] 3.5 PR with the `enhancement` label and a Test Plan, self-review, merge through the CI gate, record on #30.
